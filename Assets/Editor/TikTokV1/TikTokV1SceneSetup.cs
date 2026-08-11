@@ -7,6 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using TikTokV1.Core;
+using TikTokV1.Database;
 using TikTokV1.Simulation;
 
 namespace TikTokV1.Editor
@@ -20,6 +21,8 @@ namespace TikTokV1.Editor
         private const string TikTokRootName = "TikTokV1";
         private const string ManagerName = "LiveEventManager";
         private const string SimulatorName = "LiveEventSimulator";
+        private const string DatabaseManagerName = "DatabaseManager";
+        private const string LiveEventPersistenceName = "LiveEventPersistence";
 
         [MenuItem("Tools/TikTok DJ Club/Setup V1 Foundation")]
         public static void SetupV1Foundation()
@@ -40,6 +43,7 @@ namespace TikTokV1.Editor
             var createdComponents = new List<Component>();
             var createdTikTokScene = false;
             var targetSceneSaved = false;
+            Scene tikTokScene = default(Scene);
 
             try
             {
@@ -65,7 +69,7 @@ namespace TikTokV1.Editor
                     CloseIfOpenedHere(loadingScene, loadingOpenedHere);
                 }
 
-                var tikTokScene = EditorSceneManager.OpenScene(TikTokScenePath, OpenSceneMode.Single);
+                tikTokScene = EditorSceneManager.OpenScene(TikTokScenePath, OpenSceneMode.Single);
                 EnsureNoTikTokDuplicates(tikTokScene);
 
                 var allObjects = GetAllGameObjects(tikTokScene);
@@ -92,6 +96,22 @@ namespace TikTokV1.Editor
                     createdObjects,
                     createdComponents);
 
+                var databaseManagerObject = EnsureRuntimeObject<DatabaseManager>(
+                    tikTokScene,
+                    root,
+                    DatabaseManagerName,
+                    createdObjects,
+                    createdComponents);
+                var persistenceObject = EnsureRuntimeObject<LiveEventPersistence>(
+                    tikTokScene,
+                    root,
+                    LiveEventPersistenceName,
+                    createdObjects,
+                    createdComponents);
+                WireDatabaseManager(
+                    persistenceObject.GetComponent<LiveEventPersistence>(),
+                    databaseManagerObject.GetComponent<DatabaseManager>());
+
                 EditorSceneManager.MarkSceneDirty(tikTokScene);
                 if (!EditorSceneManager.SaveScene(tikTokScene))
                 {
@@ -100,7 +120,7 @@ namespace TikTokV1.Editor
 
                 targetSceneSaved = true;
 
-                loadingScene = EditorSceneManager.OpenScene(LoadingScenePath, OpenSceneMode.Single);
+                loadingScene = EditorSceneManager.OpenScene(LoadingScenePath, OpenSceneMode.Additive);
                 var load = GetAllGameObjects(loadingScene)
                     .SelectMany(go => go.GetComponents<global::Load>())
                     .Single();
@@ -129,17 +149,23 @@ namespace TikTokV1.Editor
 
                 for (var i = createdComponents.Count - 1; i >= 0; i--)
                 {
-                    if (createdComponents[i] != null && !targetSceneSaved)
+                    if (createdComponents[i] != null)
                         UnityEngine.Object.DestroyImmediate(createdComponents[i]);
                 }
 
                 for (var i = createdObjects.Count - 1; i >= 0; i--)
                 {
-                    if (createdObjects[i] != null && !targetSceneSaved)
+                    if (createdObjects[i] != null)
                         UnityEngine.Object.DestroyImmediate(createdObjects[i]);
                 }
 
-                if (createdTikTokScene && !targetSceneSaved)
+                if (targetSceneSaved && tikTokScene.IsValid() && tikTokScene.isLoaded)
+                {
+                    EditorSceneManager.MarkSceneDirty(tikTokScene);
+                    EditorSceneManager.SaveScene(tikTokScene);
+                }
+
+                if (createdTikTokScene)
                     AssetDatabase.DeleteAsset(TikTokScenePath);
             }
         }
@@ -156,6 +182,8 @@ namespace TikTokV1.Editor
             CheckScript("Assets/Scripts/TiktokV1/Core/LiveEvent.cs", typeof(LiveEvent), ref passed, ref failed);
             CheckScript("Assets/Scripts/TiktokV1/Core/LiveEventManager.cs", typeof(LiveEventManager), ref passed, ref failed);
             CheckScript("Assets/Scripts/TiktokV1/Simulation/LiveEventSimulator.cs", typeof(LiveEventSimulator), ref passed, ref failed);
+            CheckScript("Assets/Scripts/TiktokV1/Database/DatabaseManager.cs", typeof(DatabaseManager), ref passed, ref failed);
+            CheckScript("Assets/Scripts/TiktokV1/Database/LiveEventPersistence.cs", typeof(LiveEventPersistence), ref passed, ref failed);
 
             Scene tikTokScene = default(Scene);
             Scene loadingScene = default(Scene);
@@ -224,14 +252,22 @@ namespace TikTokV1.Editor
             var roots = allObjects.Where(go => go.name == TikTokRootName).ToList();
             var managerObjects = allObjects.Where(go => go.name == ManagerName).ToList();
             var simulatorObjects = allObjects.Where(go => go.name == SimulatorName).ToList();
+            var databaseManagerObjects = allObjects.Where(go => go.name == DatabaseManagerName).ToList();
+            var persistenceObjects = allObjects.Where(go => go.name == LiveEventPersistenceName).ToList();
             var managers = allObjects.SelectMany(go => go.GetComponents<LiveEventManager>()).ToList();
             var simulators = allObjects.SelectMany(go => go.GetComponents<LiveEventSimulator>()).ToList();
+            var databaseManagers = allObjects.SelectMany(go => go.GetComponents<DatabaseManager>()).ToList();
+            var persistences = allObjects.SelectMany(go => go.GetComponents<LiveEventPersistence>()).ToList();
 
             AddDuplicateError("TikTokV1 root", roots, errors);
             AddDuplicateError("LiveEventManager GameObject", managerObjects, errors);
             AddDuplicateError("LiveEventSimulator GameObject", simulatorObjects, errors);
+            AddDuplicateError("DatabaseManager GameObject", databaseManagerObjects, errors);
+            AddDuplicateError("LiveEventPersistence GameObject", persistenceObjects, errors);
             AddDuplicateError("LiveEventManager component", managers, errors);
             AddDuplicateError("LiveEventSimulator component", simulators, errors);
+            AddDuplicateError("DatabaseManager component", databaseManagers, errors);
+            AddDuplicateError("LiveEventPersistence component", persistences, errors);
 
             if (managers.Count == 1 && managerObjects.Count == 1 && managers[0].gameObject != managerObjects[0])
             {
@@ -245,6 +281,20 @@ namespace TikTokV1.Editor
                 errors.Add("LiveEventSimulator component and named GameObject are different objects.");
                 Debug.LogError("[G01][FAIL] LiveEventSimulator component candidate: " + GetHierarchyPath(simulators[0].gameObject));
                 Debug.LogError("[G01][FAIL] LiveEventSimulator named object candidate: " + GetHierarchyPath(simulatorObjects[0]));
+            }
+
+            if (databaseManagers.Count == 1 && databaseManagerObjects.Count == 1 && databaseManagers[0].gameObject != databaseManagerObjects[0])
+            {
+                errors.Add("DatabaseManager component and named GameObject are different objects.");
+                Debug.LogError("[G02][FAIL] DatabaseManager component candidate: " + GetHierarchyPath(databaseManagers[0].gameObject));
+                Debug.LogError("[G02][FAIL] DatabaseManager named object candidate: " + GetHierarchyPath(databaseManagerObjects[0]));
+            }
+
+            if (persistences.Count == 1 && persistenceObjects.Count == 1 && persistences[0].gameObject != persistenceObjects[0])
+            {
+                errors.Add("LiveEventPersistence component and named GameObject are different objects.");
+                Debug.LogError("[G02][FAIL] LiveEventPersistence component candidate: " + GetHierarchyPath(persistences[0].gameObject));
+                Debug.LogError("[G02][FAIL] LiveEventPersistence named object candidate: " + GetHierarchyPath(persistenceObjects[0]));
             }
 
             if (errors.Count > 0)
@@ -359,6 +409,37 @@ namespace TikTokV1.Editor
                 ref passed,
                 ref failed);
             Check(simulator != null && simulator.enabled && simulator.gameObject.activeInHierarchy, "LiveEventSimulator is enabled", ref passed, ref failed);
+
+            var databaseManagerObjects = allObjects.Where(go => go.name == DatabaseManagerName).ToList();
+            var databaseManagers = allObjects.SelectMany(go => go.GetComponents<DatabaseManager>()).ToList();
+            Check(databaseManagerObjects.Count == 1, "Exactly one DatabaseManager GameObject exists", ref passed, ref failed);
+            Check(databaseManagers.Count == 1, "Exactly one DatabaseManager component exists", ref passed, ref failed);
+            var databaseManager = databaseManagers.Count == 1 ? databaseManagers[0] : null;
+            var databaseManagerObject = databaseManagerObjects.Count == 1 ? databaseManagerObjects[0] : null;
+            Check(
+                databaseManager != null && root != null && databaseManager.gameObject == databaseManagerObject && databaseManager.transform.parent == root.transform,
+                "DatabaseManager is attached under TikTokV1",
+                ref passed,
+                ref failed);
+            Check(databaseManager != null && databaseManager.enabled && databaseManager.gameObject.activeInHierarchy, "DatabaseManager is enabled", ref passed, ref failed);
+
+            var persistenceObjects = allObjects.Where(go => go.name == LiveEventPersistenceName).ToList();
+            var persistences = allObjects.SelectMany(go => go.GetComponents<LiveEventPersistence>()).ToList();
+            Check(persistenceObjects.Count == 1, "Exactly one LiveEventPersistence GameObject exists", ref passed, ref failed);
+            Check(persistences.Count == 1, "Exactly one LiveEventPersistence component exists", ref passed, ref failed);
+            var persistence = persistences.Count == 1 ? persistences[0] : null;
+            var persistenceObject = persistenceObjects.Count == 1 ? persistenceObjects[0] : null;
+            Check(
+                persistence != null && root != null && persistence.gameObject == persistenceObject && persistence.transform.parent == root.transform,
+                "LiveEventPersistence is attached under TikTokV1",
+                ref passed,
+                ref failed);
+            Check(persistence != null && persistence.enabled && persistence.gameObject.activeInHierarchy, "LiveEventPersistence is enabled", ref passed, ref failed);
+            Check(
+                persistence != null && databaseManager != null && persistence.DatabaseManager == databaseManager,
+                "LiveEventPersistence references the unique DatabaseManager",
+                ref passed,
+                ref failed);
         }
 
         private static void ValidateLoadingScene(Scene scene, ref int passed, ref int failed)
@@ -396,6 +477,24 @@ namespace TikTokV1.Editor
             Check(valid, "Build Settings index " + index + " -> " + expectedPath, ref passed, ref failed);
         }
 
+        private static void WireDatabaseManager(LiveEventPersistence persistence, DatabaseManager databaseManager)
+        {
+            if (persistence == null || databaseManager == null)
+                throw new InvalidOperationException("Could not resolve database components for wiring.");
+
+            var serializedObject = new SerializedObject(persistence);
+            var property = serializedObject.FindProperty("databaseManager");
+            if (property == null)
+                throw new InvalidOperationException("LiveEventPersistence databaseManager field is missing.");
+
+            if (property.objectReferenceValue != databaseManager)
+            {
+                Undo.RecordObject(persistence, "Wire LiveEventPersistence database manager");
+                property.objectReferenceValue = databaseManager;
+                serializedObject.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
         private static void Check(bool condition, string message, ref int passed, ref int failed)
         {
             if (condition)
@@ -423,7 +522,7 @@ namespace TikTokV1.Editor
                 var gameObject = item as GameObject;
                 var component = item as Component;
                 var path = gameObject != null
-                    ? GetHierarchyPath(gameObject)
+                    ? GetHierarchyPath(gameObject) + " (GameObject)"
                     : component != null
                         ? GetHierarchyPath(component.gameObject) + " (" + component.GetType().Name + ")"
                         : item.name;
