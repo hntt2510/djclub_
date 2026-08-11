@@ -9,6 +9,6 @@ EditorBuildSettings:
     path: Assets/Scenes/Loading.unity
     guid: 1642845adb83b1a43bc7e75ce4b46571
   - enabled: 1
-    path: Assets/Scenes/DJ_Club.unity
-    guid: b86c080636ee39e4d8920527be408a5d
+    path: Assets/Scenes/DJ_Club_TikTok.unity
+    guid: c620628696dbac741ae453aa0ef52231
   m_configObjects: {}
